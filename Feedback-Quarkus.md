@@ -18,27 +18,6 @@ None so far: neither #1714 nor #1693 links an upstream Quarkus, Vert.x or Netty 
 
 ## Other findings
 
-- **A. Netty 4.2 `SystemTicker.START_TIME` is captured at native image build time** (Q-12).
-  **Status: Fixed upstream on Quarkus main (per Sanne, 2026-10-26); recheck when the upgrade resumes.** The record below is kept as it was.
-  A native app on a host with less uptime than the builder fires its timers at once, and refires periodic ones without end.
-  In isx a 60-second `vertx.setPeriodic` took the native proxy to 200 worker threads and an `OutOfMemoryError` within seconds.
-  Worked around with `--initialize-at-run-time=io.netty.util.concurrent.SystemTicker`. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714), [#1693](https://github.com/Sanne/incus-spawn/pull/1693))
-  - **Verify:** on `03ca97d69d3` the problem was still there; recheck on current `main`.
-    `NettySubstitutions` only substitutes `AbstractScheduledEventExecutor.initialNanoTime()` and `defaultCurrentTimeNanos()`, through the run-time-initialized `Holder_io_netty_util_concurrent_ScheduledFutureTask`.
-    Netty 4.2 schedules through `getCurrentTimeNanos()`, which calls `Ticker.systemTicker().nanoTime()`, which reads `SystemTicker.START_TIME`.
-    Nothing in `NettyProcessor` defers `SystemTicker`, and Netty's own `native-image.properties` still name only the 4.1 class `ScheduledFutureTask`.
-    Smallest reproducer: a `quarkus-vertx` app whose startup bean calls `vertx.setPeriodic(60_000, id -> count.incrementAndGet())`, and a plain thread that prints `count` every second.
-    Build it native, then run it with the monotonic clock moved back to boot: `sudo unshare -T --monotonic=-$(cut -d. -f1 /proc/uptime) ./target/*-runner`.
-    The count climbs at once and keeps climbing, where it should stay at 0 for a minute.
-    The same build with `--initialize-at-run-time=io.netty.util.concurrent.SystemTicker` keeps it at 0.
-    In CI the same thing happens by chance whenever the runner that runs the binary has been up for less time than the one that built it.
-  - **Discuss with the team:** defer `io.netty.util.concurrent.SystemTicker` in `NettyProcessor` with a `RuntimeInitializedClassBuildItem`, as is done for the 4.1 holder.
-    The alternative is to substitute `SystemTicker.START_TIME` with the existing holder's value, which keeps one time base for both paths.
-    The cost of deferring is one static initializer at startup, which is nothing.
-    The 4.1 substitutions are then dead code for scheduling and could go.
-    Worth asking for a native test that runs under a shifted monotonic clock, since normal CI only hits this by luck.
-    Netty's own `native-image.properties` should list `SystemTicker` too; that is a Netty-side change.
-
 - **B. The Vert.x 5 port dropped the async DNS resolver substitution** (Q-1).
   It costs about 1.2 MB of native size in every `quarkus-vertx` app.
   Worked around with `VertxDnsSubstitutions`. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
