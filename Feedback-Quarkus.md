@@ -30,15 +30,24 @@ None so far: neither #1714 nor #1693 links an upstream Quarkus, Vert.x or Netty 
     That means a native build-time property, or a substitution guarded by `onlyWith` on build-time config, and a documented limit that the async resolver then cannot be enabled at run time.
     Probably not worth a new knob for 0.27 MB; worth raising only alongside other native size work (Q-4).
 
-- **E. `io.netty.noUnsafe=true` in native is undocumented for users, and `allocator-max-order` is inert** under Netty 4.2's adaptive allocator (Q-7, Q-8). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** `NettyProcessor.build25Specific` sets `io.netty.noUnsafe=true` as a native-image system property; its javadoc explains why (JEP 471, quarkus#39907), but no guide does.
-    `quarkus.netty.allocator-max-order` only sets `io.netty.allocator.maxOrder`, which only `PooledByteBufAllocator` reads.
-    Netty 4.2.19 still defaults `io.netty.allocator.type` to `adaptive`, Vert.x 5.2's `VertxByteBufAllocator` takes `ByteBufAllocator.DEFAULT`, and nothing in Quarkus sets the type or uses the pooled allocator.
-    In JVM mode, four 32 MB TLS relays left 68 MB of direct memory with the adaptive allocator against 8 MB pooled.
+- **E. Quarkus 4 silently switches every app to Netty's adaptive allocator, which makes `allocator-max-order` inert; and `io.netty.noUnsafe=true` in native is undocumented for users** (Q-7, Q-8). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
+  Netty chooses its default buffer allocator from the system property `io.netty.allocator.type` (`pooled`, `unpooled` or `adaptive`, read in `ByteBufUtil`).
+  When the property is not set, Netty's own default applies, and that default changed: `pooled` in Netty 4.1 (Quarkus 3.x), `adaptive` in Netty 4.2 (Quarkus `main`).
+  Quarkus sets several Netty system properties itself (`io.netty.allocator.maxOrder=3`, `io.netty.leakDetection.level`, and `io.netty.noUnsafe` in native), but not `io.netty.allocator.type`.
+  So moving to Netty 4.2 moved every app from the pooled to the adaptive allocator, only because Netty's default changed.
+  This is also why `quarkus.netty.allocator-max-order` stopped working: it sets `io.netty.allocator.maxOrder`, which only the pooled allocator reads.
+  On 4.1 that was the default, so the setting worked; on 4.2 the adaptive allocator ignores it, with no warning.
+  A user can set `-Dio.netty.allocator.type=pooled` themselves, but few would know they need to.
+  - **Verify:** in Netty 4.2.19, `ByteBufUtil` defaults `io.netty.allocator.type` to `adaptive`, and only `PooledByteBufAllocator` reads `io.netty.allocator.maxOrder`.
+    Vert.x 5.2's `VertxByteBufAllocator` takes `ByteBufAllocator.DEFAULT`, and nothing in Quarkus sets the type or uses the pooled allocator.
+    In JVM mode, four 32 MB TLS relays left 68 MB of direct memory with the adaptive allocator against 8 MB pooled; it is off-heap, so heap limits do not cap it.
     The native measurement is still open on our side (D-3).
-  - **Discuss with the team:** document `noUnsafe` and why it is set.
-    Then pin `io.netty.allocator.type`, or warn when `allocator-max-order` is set while the allocator is adaptive; its javadoc should say it only applies to the pooled allocator.
-    Pinning `pooled` trades the adaptive allocator's throughput for predictable memory; it needs their own benchmarks before choosing.
+    `NettyProcessor.build25Specific` sets `io.netty.noUnsafe=true` as a native-image system property; its javadoc explains why (JEP 471, quarkus#39907), but no guide does.
+  - **Discuss with the team:** set `io.netty.allocator.type` explicitly, so the choice is Quarkus's and documented rather than inherited from Netty.
+    Either back to `pooled`, keeping the 3.x behaviour and making `allocator-max-order` work again, or to `adaptive` on purpose, with a migration-guide note and a warning when `allocator-max-order` is set.
+    Either way, the `allocator-max-order` javadoc should say it only applies to the pooled allocator.
+    `pooled` trades the adaptive allocator's throughput for predictable memory; the choice needs their own benchmarks.
+    Also document `noUnsafe` and why it is set.
 
 - **F. Vert.x 5 API removals and renames need hand ports.** The Quarkus part is recipes (I); the list is on [[Feedback: Vert.x|Feedback-Vertx]]. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
 
