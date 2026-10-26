@@ -19,15 +19,16 @@ None so far: neither #1714 nor #1693 links an upstream Quarkus, Vert.x or Netty 
 
 ## Findings
 
-- **B. The Vert.x 5 port dropped the async DNS resolver substitution** (Q-1).
-  Netty's DNS resolver and codec stay in every native `quarkus-vertx` app.
-  Worked around with `VertxDnsSubstitutions`. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** `git grep AddressResolverProvider extensions/vertx` finds nothing on `main`.
-    Quarkus still forces `vertx.disableDnsResolver=true` in native (`VertxCoreProcessor`, `addNativeImageSystemProperty`), but Vert.x 5 reads it at run time in `io.vertx.core.spi.dns.AddressResolverProvider.factory`, so `DnsAddressResolverProvider` stays reachable.
-    In the minimal app, a substitution of `factory` that returns `new DefaultAddressResolverProvider()` removes 117 types and about 0.27 MB (0.19 MB of file size).
-    The 1.2 MB measured in isx's proxy is larger because it uses more of Vert.x.
-  - **Discuss with the team:** restore the substitution in its Vert.x 5 form.
-    In native the async resolver is already switched off, so the only loss is a user who overrides the property at run time, and that does not work today either.
+- **B. Netty's async DNS resolver is always linked into native `quarkus-vertx` apps** (Q-1, low priority).
+  It costs about 0.27 MB in a minimal app, which most apps never use; the behaviour at run time is correct.
+  Worked around in isx with `VertxDnsSubstitutions`, which is fine there because isx never enables the async resolver. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
+  - **Verify:** the `-J-Dvertx.disableDnsResolver=true` that `VertxCoreProcessor` passes to native-image only reaches the builder JVM.
+    At run time `VertxCoreRecorder.convertToVertxOptions` sets `vertx.disableDnsResolver=true` unless `quarkus.vertx.use-async-dns=true`, and Vert.x 5 reads it in `io.vertx.core.spi.dns.AddressResolverProvider.factory`.
+    A native app that prints `NameResolver`'s `provider` gets `DefaultAddressResolverProvider` by default, and `DnsAddressResolverProvider` with `-Dquarkus.vertx.use-async-dns=true`: the async resolver works in native today.
+    A substitution of `factory` that returns `new DefaultAddressResolverProvider()` removes 117 types and about 0.27 MB (0.19 MB of file size; isx's larger proxy measured 1.2 MB), but then `use-async-dns=true` is silently ignored.
+  - **Discuss with the team:** the size can only be saved with a build-time decision, because `use-async-dns` is a run-time property.
+    That means a native build-time property, or a substitution guarded by `onlyWith` on build-time config, and a documented limit that the async resolver then cannot be enabled at run time.
+    Probably not worth a new knob for 0.27 MB; worth raising only alongside other native size work (Q-4).
 
 - **E. `io.netty.noUnsafe=true` in native is undocumented for users, and `allocator-max-order` is inert** under Netty 4.2's adaptive allocator (Q-7, Q-8). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
   - **Verify:** `NettyProcessor.build25Specific` sets `io.netty.noUnsafe=true` as a native-image system property; its javadoc explains why (JEP 471, quarkus#39907), but no guide does.
