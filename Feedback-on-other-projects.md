@@ -5,4 +5,5 @@ These pages collect what we found, with links to the incus-spawn issues and pull
 Each page separates known upstream issues we are waiting on from other findings that have not been reported yet.
 
 - [[Quarkus|Feedback-Quarkus]]
+- [[Vert.x|Feedback-Vertx]]
 - [[jjq|Feedback-jjq]]

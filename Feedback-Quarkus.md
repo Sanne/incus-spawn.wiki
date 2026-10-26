@@ -1,7 +1,8 @@
 # Feedback: Quarkus
 
 Findings from the Quarkus 3.40.1.1 to 4.0.0.Beta1 upgrade, recorded in [#1714](https://github.com/Sanne/incus-spawn/issues/1714) and [PR #1693](https://github.com/Sanne/incus-spawn/pull/1693) (a redo of [#1670](https://github.com/Sanne/incus-spawn/pull/1670)).
-The full record is `docs/dev/QUARKUS-4.md` on the `quarkus-4-redo` branch, with single-file Vert.x reproducers in `docs/dev/quarkus-4-repro/`.
+The full record is `docs/dev/QUARKUS-4.md` on the `quarkus-4-redo` branch.
+Vert.x 5 findings, with their single-file reproducers, are on [[Feedback: Vert.x|Feedback-Vertx]]; this page keeps what belongs to Quarkus.
 Letters (A, B, ...) and codes (Q-\*, V-\*) refer to that record and to #1714.
 Nothing here has been filed upstream yet.
 
@@ -52,7 +53,7 @@ None so far: neither #1714 nor #1693 links an upstream Quarkus, Vert.x or Netty 
   Worked around with an exclusion. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
   - **Verify:** on JDK 21 or later, `mvn dependency:tree -Dincludes=tools.jackson.core` on an app with only `quarkus-vertx` shows `jackson-databind` in compile scope.
     `quarkus-vertx` declares it optional, which does not override the transitive one.
-  - **Discuss with the team:** exclude it in `quarkus-vertx`, or ask Vert.x to mark the profile's dependencies optional.
+  - **Discuss with the team:** exclude it in `quarkus-vertx`; the Vert.x half (V-P1) is on [[Feedback: Vert.x|Feedback-Vertx]].
     The cost: an app that uses Vert.x JSON data binding (`JsonObject.mapTo` and `mapFrom`) must then add databind itself, which the migration guide should say.
 
 - **D. `JacksonCodec` (v3) is always registered for reflection** (Q-3).
@@ -71,13 +72,9 @@ None so far: neither #1714 nor #1693 links an upstream Quarkus, Vert.x or Netty 
     Then pin `io.netty.allocator.type`, or warn when `allocator-max-order` is set while the allocator is adaptive.
     Pinning `pooled` trades the adaptive allocator's throughput for predictable memory; it needs their own benchmarks before choosing.
 
-- **F. Vert.x 5 API removals and renames need hand ports**; `quarkus update` recipes could ease them. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** the list in #1714 (F) and `docs/dev/QUARKUS-4.md`, "What the upgrade itself changes".
-  - **Discuss with the team:** this is part of I.
+- **F. Vert.x 5 API removals and renames need hand ports.** The Quarkus part is recipes (I); the list is on [[Feedback: Vert.x|Feedback-Vertx]]. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
 
-- **G. Vert.x 5 behaviour changes that still compile** (V-T1, V-W1 to V-W3): hanging handshakes, SNI lookup on the event loop, dropped pipelined WebSocket frames. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** the reproducers in `docs/dev/quarkus-4-repro/` run against plain Vert.x 5.1.8 (`run.sh`).
-  - **Discuss with the team:** these belong to Vert.x; on the Quarkus side they are a "behaviour changes" list for the migration guide (J).
+- **G. Vert.x 5 behaviour changes that still compile.** The Quarkus part is a migration-guide list (J); the findings are on [[Feedback: Vert.x|Feedback-Vertx]]. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
 
 - **H. Jackson BOM order** (Q-5).
   The Jackson 3 BOM is imported before the Jackson 2 one, so `jackson-annotations` resolves to 2.21 while `jackson-databind` 2.22.2 asks for 2.22.
@@ -111,4 +108,4 @@ None so far: neither #1714 nor #1693 links an upstream Quarkus, Vert.x or Netty 
     The cost is a public API to maintain.
 
 - **L. One unattributed macOS proxy test failure** (`ArtifactCacheProxyTest`), seen once; check whether it recurs before blaming Vert.x 5. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-- **Vert.x-only items** V-T2 to V-T6, V-W4 to V-W6 and V-H1 to V-H3 are in `docs/dev/QUARKUS-4.md` and belong to Vert.x. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
+- **Vert.x-only items** (V-T\*, V-W\*, V-H\*, V-P1) are on [[Feedback: Vert.x|Feedback-Vertx]].
