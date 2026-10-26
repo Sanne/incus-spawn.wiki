@@ -3,89 +3,82 @@
 Findings from the Quarkus 3.40.1.1 to 4.0.0.Beta1 upgrade, recorded in [#1714](https://github.com/Sanne/incus-spawn/issues/1714) and [PR #1693](https://github.com/Sanne/incus-spawn/pull/1693) (a redo of [#1670](https://github.com/Sanne/incus-spawn/pull/1670)).
 The full record is `docs/dev/QUARKUS-4.md` on the `quarkus-4-redo` branch.
 Vert.x 5 findings, with their single-file reproducers, are on [[Feedback: Vert.x|Feedback-Vertx]]; this page keeps what belongs to Quarkus.
-Letters (A, B, ...) and codes (Q-\*, V-\*) refer to that record and to #1714.
+Letters (B, E, ...) and codes (Q-\*, V-\*) refer to that record and to #1714.
 Nothing here has been filed upstream yet.
 
 Each Quarkus item has two follow-ups for Sanne:
 - **Verify:** how to check it on Quarkus `main`, with the smallest reproducer we have.
 - **Discuss with the team:** the upstream change we propose, and what it costs.
 
-Unless a line says otherwise, the source checks were made on Quarkus `main` at `03ca97d69d3` (2026-10-26).
+Every item below was re-checked on Quarkus `main` at `23e9ff0c4d3` (2026-10-26: Vert.x 5.2.2, Netty 4.2.19.Final, Jackson 3.1.8 and 2.21.8).
+Sizes come from a minimal native app with only `quarkus-vertx`, built with GraalVM 25.0.4 and `-H:+BuildReport`.
 
 ## Known upstream issues we wait on
 
 None so far: neither #1714 nor #1693 links an upstream Quarkus, Vert.x or Netty issue.
 
-## Other findings
+## Findings
 
 - **B. The Vert.x 5 port dropped the async DNS resolver substitution** (Q-1).
-  It costs about 1.2 MB of native size in every `quarkus-vertx` app.
+  Netty's DNS resolver and codec stay in every native `quarkus-vertx` app.
   Worked around with `VertxDnsSubstitutions`. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
   - **Verify:** `git grep AddressResolverProvider extensions/vertx` finds nothing on `main`.
-    Quarkus still forces `vertx.disableDnsResolver=true` in native (`VertxCoreProcessor`, `addNativeImageSystemProperty`), but Vert.x 5 reads it at run time in `AddressResolverProvider.factory`, so Netty's resolver stays reachable.
-    Build any `quarkus-vertx` app native with `-H:+BuildReport` and look for `io.netty.resolver.dns` and `io.netty.handler.codec.dns`.
-    Then add a substitution of `AddressResolverProvider.factory` that returns `new DefaultAddressResolverProvider()`, and compare sizes.
+    Quarkus still forces `vertx.disableDnsResolver=true` in native (`VertxCoreProcessor`, `addNativeImageSystemProperty`), but Vert.x 5 reads it at run time in `io.vertx.core.spi.dns.AddressResolverProvider.factory`, so `DnsAddressResolverProvider` stays reachable.
+    In the minimal app, a substitution of `factory` that returns `new DefaultAddressResolverProvider()` removes 117 types and about 0.27 MB (0.19 MB of file size).
+    The 1.2 MB measured in isx's proxy is larger because it uses more of Vert.x.
   - **Discuss with the team:** restore the substitution in its Vert.x 5 form.
     In native the async resolver is already switched off, so the only loss is a user who overrides the property at run time, and that does not work today either.
 
-- **C. Jackson 3 databind reaches every Vert.x app** (Q-2, V-P1).
-  The `vertx-core` Java21 profile adds it non-optionally, about 18 MB native.
-  Worked around with an exclusion. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** on JDK 21 or later, `mvn dependency:tree -Dincludes=tools.jackson.core` on an app with only `quarkus-vertx` shows `jackson-databind` in compile scope.
-    `quarkus-vertx` declares it optional, which does not override the transitive one.
-  - **Discuss with the team:** exclude it in `quarkus-vertx`; the Vert.x half (V-P1) is on [[Feedback: Vert.x|Feedback-Vertx]].
-    The cost: an app that uses Vert.x JSON data binding (`JsonObject.mapTo` and `mapFrom`) must then add databind itself, which the migration guide should say.
-
-- **D. `JacksonCodec` (v3) is always registered for reflection** (Q-3).
-  It costs about 0.87 MiB of native size with no JSON in use. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** `VertxCoreProcessor` on `main` (around line 117) registers `io.vertx.core.json.jackson.v3.JacksonCodec` unconditionally.
-    A native build of an app that never touches Vert.x JSON still links Jackson 3 core, which the build report shows.
-  - **Discuss with the team:** register it only when Jackson 3 is on the class path, or behind a reachability condition on Vert.x's JSON classes.
-    The cost is a corner case: an app that reaches the codec only reflectively would need to register it itself.
-
-- **E. `io.netty.noUnsafe=true` in native is undocumented, and `allocator-max-order` is inert** under Netty 4.2's adaptive allocator (Q-7, Q-8). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** `NettyProcessor` sets `io.netty.noUnsafe=true` as a native-image system property (around line 193).
-    `quarkus.netty.allocator-max-order` only sets `io.netty.allocator.maxOrder`, which only the pooled allocator reads, and Netty 4.2 defaults to the adaptive one.
+- **E. `io.netty.noUnsafe=true` in native is undocumented for users, and `allocator-max-order` is inert** under Netty 4.2's adaptive allocator (Q-7, Q-8). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
+  - **Verify:** `NettyProcessor.build25Specific` sets `io.netty.noUnsafe=true` as a native-image system property; its javadoc explains why (JEP 471, quarkus#39907), but no guide does.
+    `quarkus.netty.allocator-max-order` only sets `io.netty.allocator.maxOrder`, which only `PooledByteBufAllocator` reads.
+    Netty 4.2.19 still defaults `io.netty.allocator.type` to `adaptive`, Vert.x 5.2's `VertxByteBufAllocator` takes `ByteBufAllocator.DEFAULT`, and nothing in Quarkus sets the type or uses the pooled allocator.
     In JVM mode, four 32 MB TLS relays left 68 MB of direct memory with the adaptive allocator against 8 MB pooled.
     The native measurement is still open on our side (D-3).
   - **Discuss with the team:** document `noUnsafe` and why it is set.
-    Then pin `io.netty.allocator.type`, or warn when `allocator-max-order` is set while the allocator is adaptive.
+    Then pin `io.netty.allocator.type`, or warn when `allocator-max-order` is set while the allocator is adaptive; its javadoc should say it only applies to the pooled allocator.
     Pinning `pooled` trades the adaptive allocator's throughput for predictable memory; it needs their own benchmarks before choosing.
 
 - **F. Vert.x 5 API removals and renames need hand ports.** The Quarkus part is recipes (I); the list is on [[Feedback: Vert.x|Feedback-Vertx]]. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
 
 - **G. Vert.x 5 behaviour changes that still compile.** The Quarkus part is a migration-guide list (J); the findings are on [[Feedback: Vert.x|Feedback-Vertx]]. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
 
-- **H. Jackson BOM order** (Q-5).
-  The Jackson 3 BOM is imported before the Jackson 2 one, so `jackson-annotations` resolves to 2.21 while `jackson-databind` 2.22.2 asks for 2.22.
-  Separately, `quarkus-jackson` is now the Jackson 3 extension while Jackson 2 is still managed; that is a documentation point (J). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** with the 4.0.0.Beta1 BOM and `com.fasterxml.jackson.core:jackson-databind`, `mvn dependency:tree -Dincludes=com.fasterxml.jackson.core` shows annotations 2.21.
-    The import order is in `bom/application/pom.xml`.
-  - **Discuss with the team:** manage `jackson-annotations` explicitly at the version both Jackson lines accept, or swap the imports.
-    Jackson 3 also depends on `jackson-annotations` 2.x, so the pinned version has to satisfy both.
+- **H. Jackson BOM import order** (Q-5).
+  The Jackson 3 BOM is still imported before the Jackson 2 one in `bom/application/pom.xml`, so `jackson-annotations` comes from Jackson 3's BOM.
+  It is consistent today only because `c651056c3c6` set Jackson 2 back to 2.21.8, which matches Jackson 3.1.8's annotations 2.21.
+  The next Jackson 2 bump past 2.21 (Dependabot already did 2.22.2 to 2.22.3) brings back the mismatch we hit: databind 2.22 with annotations 2.21. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
+  - **Verify:** with `com.fasterxml.jackson.core:jackson-databind` and the 999-SNAPSHOT BOM, `mvn dependency:tree -Dincludes=com.fasterxml.jackson.core` shows databind 2.21.8 and annotations 2.21.
+  - **Discuss with the team:** manage `jackson-annotations` explicitly at the version both Jackson lines accept, or swap the imports, or make the two versions move together.
 
-- **I. `quarkus update` does nothing for 3.x to 4.0.0.Beta1** (Q-6), and the Jackson recipe on `main` breaks a `catch`. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** run `quarkus update` toward 4.0 on any 3.x project that uses Vert.x: nothing changes.
-    The recipe on `main` covers Jackson only, does not keep Jackson 2 defaults, and rewrites a `catch (IOException)` around a resource close into code that does not compile.
+- **I. `quarkus update` has no Vert.x 5 recipes, and the Jackson recipe breaks a `catch`** (Q-6). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
+  - **Verify:** `quarkus-update-recipes` 1.15.4 (2026-10-15) has 4.0 recipes for Java 21, Jackson 3, config renames, ArC and dropped relocations.
+    It has none for the Vert.x 5 renames (F), the CDI API groupId (`jakarta.enterprise:jakarta.enterprise.cdi-api` to `jakarta.cdi:jakarta.cdi-api`) or the `smallrye-common-vertx-context` rename.
+    The Jackson part delegates to OpenRewrite's `UpgradeJackson_2_3`; with `rewrite-jackson` 1.29.0 it turns `catch (IOException e)` around `createGenerator` into `catch (JacksonException | IOException e)` and leaves the one around `gen.close()`.
+    Both then fail with `exception java.io.IOException is never thrown in body of corresponding try statement`.
+    It also does not keep Jackson 2 defaults.
   - **Discuss with the team:** 4.0 recipes for the Vert.x 5 renames (F), the CDI API groupId and the `smallrye-common-vertx-context` rename, plus TODO markers for the behaviour changes (G).
     Recipes cannot make behaviour changes safe, so markers are the honest limit there.
+    The `catch` bug belongs to `openrewrite/rewrite-jackson`.
 
-- **J. Migration guide gaps** (Q-9, Q-10): no Vert.x 5 or Netty 4.2 section, Jackson 2/3 and several renames missing. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
-  - **Verify:** read the 4.0 migration guide for a Vert.x 4 to 5 or Netty 4.2 section, the Jackson 2/3 situation, `SORT_PROPERTIES_ALPHABETICALLY` in the defaults table, and the two renames.
-    Q-10: every native build still prints `Warning: Using a deprecated option --enable-url-protocols`, and the `NativeConfig` javadoc still names `jdk-21` builder images.
+- **J. Migration guide gaps** (Q-9, Q-10). ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
+  - **Verify:** the 4.0 migration guide (`Migration-Guide-4.0` on the Quarkus wiki) has a Jackson section with a defaults table, but no Vert.x 4 to 5 or Netty 4.2 section, nothing on Jackson 2 still being managed next to a Jackson 3 `quarkus-jackson`, no `SORT_PROPERTIES_ALPHABETICALLY` in the defaults table, and neither the CDI API groupId nor the `smallrye-common-vertx-context` rename.
+    Q-10: every native build still prints `Warning: Using a deprecated option --enable-url-protocols= from command line. Use reachability metadata instead.` (`NativeImageBuildStep`), and the `NativeConfig` javadoc still names `jdk-21` builder images.
   - **Discuss with the team:** add those sections, with a pointer to the Vert.x 5 migration guide, and the behaviour-change list from G.
     Dropping `--enable-url-protocols` may need reachability metadata in its place, so it is worth asking what replaces it.
 
-- **Q-4. Other native size growth** (data, not a bug).
-  About 1 MiB is Vert.x 5 core, 0.5 MiB FFM support for Netty 4.2's buffer cleaner, 0.7 MiB VarHandle buffer access under `io.netty.noUnsafe=true`, and 0.5 MiB the Quarkus runtime and SmallRye Config 4.
-  - **Verify:** compare `-H:+BuildReport` for a minimal `quarkus-vertx` app on 3.x and 4.0.
-  - **Discuss with the team:** whether native size per extension is tracked between releases; this list is input for that.
+- **Q-4. Native size growth** (data, not a bug).
+  The minimal app grows by 2.04 MB from Quarkus 3.40.1 to `main`: 1.05 MB of machine code, 0.85 MB of image heap, 604 more types.
+  The largest single part is Jackson 3 core, linked even with no JSON in use: 0.44 MB of machine code, against 0.07 MB for Jackson 2 core on 3.40.1.
+  Then about 0.2 MB of FFM support for Netty 4.2's buffer cleaner, 0.23 MB for the Quarkus runtime and SmallRye Config, and 0.06 MB of Netty resolver (B).
+  Vert.x core itself adds only about 0.04 MB, and `io.netty.buffer` shrinks by 0.15 MB.
+  - **Verify:** compare `-H:+BuildReport` machine-code trees for a minimal `quarkus-vertx` app on 3.40.1 and `main`.
+  - **Discuss with the team:** what makes Jackson 3 core reachable in an app that never touches JSON, and whether native size per extension is tracked between releases.
+    Dropping the unconditional `JacksonCodec` reflection registration in `VertxCoreProcessor` does not help: it saves 3 types and 272 bytes.
 
 - **Q-11. Reflection-free Jackson outside REST** (suggestion).
-  The build-time generated (de)serializers exist only in `quarkus-rest-jackson`, for REST endpoint types.
+  The build-time generated (de)serializers still exist only in `quarkus-rest-jackson` (`quarkus.rest.jackson.optimization.enable-reflection-free-serializers`), for REST endpoint types.
   - **Verify:** nothing to reproduce.
   - **Discuss with the team:** whether the generator could be offered for an application's own types and `ObjectMapper`s.
     The cost is a public API to maintain.
 
-- **L. One unattributed macOS proxy test failure** (`ArtifactCacheProxyTest`), seen once; check whether it recurs before blaming Vert.x 5. ([#1714](https://github.com/Sanne/incus-spawn/issues/1714))
 - **Vert.x-only items** (V-T\*, V-W\*, V-H\*, V-P1) are on [[Feedback: Vert.x|Feedback-Vertx]].

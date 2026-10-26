@@ -119,7 +119,7 @@ None so far: neither #1714 nor #1693 links an upstream Vert.x or Netty issue.
   - **Verify:** `mvn dependency:tree -Dincludes=tools.jackson.core` on any project depending only on `vertx-core`, on JDK 21 or later.
   - **Discuss with the team:** mark them optional, as the Jackson 2 ones are.
     The cost is that apps using `JsonObject.mapTo` and `mapFrom` must add databind themselves.
-    The Quarkus half is item C on [[Feedback: Quarkus|Feedback-Quarkus]].
+    As of 2026-10-26, `vertx-core` 5.2.2 (on Quarkus `main`) has no such profile, and a `quarkus-vertx` app gets no `jackson-databind`.
 
 - **F. API removals and renames that need hand ports.**
   `setHandshake(Future)` became `webSocketHandshakeHandler`, `getHost()/getPort()` became `authority()`, `sendHead()` became `writeHead()`, and `updateSSLOptions` takes `ServerSSLOptions`.
